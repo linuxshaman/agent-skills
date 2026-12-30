@@ -5,7 +5,10 @@ description: Audit Android R8 and ProGuard rules, AndroidX @Keep, library consum
 
 # Android R8 audit
 
-Start with the user's question. For an existing build, inspect its outputs first.
+Default to a read-only audit. Start with the project's sources and existing
+build outputs. If they answer the question, report the findings without
+running Gradle. Edit project files only when the user requests changes.
+
 For a release-only failure, identify the first failing lookup and its caller.
 For a size investigation, establish a reproducible baseline before proposing changes.
 
@@ -20,26 +23,42 @@ Parcelable restoration, use the relevant section of the [verification guide](ref
 - Keep variants separate. For a before/after comparison, hold sources, dependencies,
   tools, build inputs and variant constant apart from the change under test.
   Record results before another build overwrites the reports.
-- If a build is needed, use the project's variant-specific R8 or build task.
-  Inspect the exact Gradle task graph with `--dry-run` first. Even a minification
-  task may trigger a mapping upload. For local measurements, exclude unrelated
-  upload tasks and confirm the resulting graph before running the build.
-- For repeated local R8 experiments with one-off inputs, check free space and
-  the configured Gradle build cache directory. When results are unlikely to be
-  reused, pass `--no-build-cache` on both the dry run and the measured build.
-  This skips local and remote build cache reads and writes for that invocation.
-  Gradle can still skip up-to-date tasks and write normal build outputs. The
-  flag leaves existing cache entries intact. Keep normal development and CI
-  settings unchanged unless the user requests a different policy.
+
+## Local Gradle checks
+
+Use the smallest variant-specific task that can produce the missing evidence.
+Keep the audit local. Do not upload mappings, symbols, reports or artifacts,
+publish builds, deploy releases or change remote services.
+
+1. Review the wrapper, build scripts and plugins before invoking Gradle.
+   Configuration code can run even during `--dry-run`. If startup or
+   configuration could send data and you cannot prevent it, skip the invocation.
+2. Use `--offline --no-build-cache` for local audit builds and previews.
+   These flags limit Gradle's dependency resolution and disable build cache
+   reads and writes. Plugins can still make network requests.
+3. Preview the exact command with `--dry-run`. Check dependencies and
+   finalizers for external actions. Even minification can schedule a
+   Crashlytics mapping upload. A task marked `SKIPPED` during the preview
+   is still in the graph.
+4. If separate tasks perform external actions, exclude them for this
+   invocation with `-x` and their full task paths. Repeat the preview.
+   Proceed only if all remaining work is local and the required tasks
+   are still present. Remove only `--dry-run` for the actual run.
+
+If an external action is inseparable from a required task or the effects
+remain unclear, stop before running it. Report what blocked the check and
+continue with existing artifacts. Leave release settings and CI unchanged.
+
+Before repeated builds, check free space and the configured cache location.
+Gradle can reuse up-to-date outputs and write new ones without clearing caches.
 
 ## Automate regression checks
 
-For repeatable build checks, follow the [Gradle guide](references/regression-tests.md).
-Inspect existing verification first. The [plugin template](assets/r8-check/build.gradle.kts)
-can check Retrofit with Gson, Parcelable creators, workers and reflective routes.
-Select the contracts and variants used by the host. Prove detection with the
-isolated sample before relying on a passing app build. Keep sample models and
-experimental rules out of production.
+For repeatable checks, inspect existing verification first. Follow the
+[Gradle guide](references/regression-tests.md) to evaluate the
+[plugin template](assets/r8-check/build.gradle.kts) in isolation. It covers
+Retrofit with Gson, Parcelable creators, workers and reflective routes.
+Integrate it only when the user requests changes to the build.
 
 ## Measure a build
 

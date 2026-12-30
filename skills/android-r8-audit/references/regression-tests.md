@@ -1,10 +1,18 @@
 # Gradle regression checks for minified Android apps
 
-Use the [plugin template](../assets/r8-check/build.gradle.kts) when the user
-wants repeatable build checks. For a one-off audit, use the existing outputs.
-If the project already checks the same contracts, extend its checker and tests.
-The template is source for a local included build. The resulting verification
-runs inside Gradle without an AI service, emulator or access to production data.
+Choose the scope from the user's request.
+
+- **Audit an existing build.** Inspect its outputs and the project's current
+  checks. Leave build files unchanged.
+- **Evaluate the checker.** Run the [sample](#try-the-checker-in-isolation)
+  in a disposable directory outside the app. It needs no production data.
+- **Integrate checks.** Only when the user asks for build changes, extend
+  existing verification or [add the plugin](#install-in-an-application)
+  for the requested variants. Keep sample models and rules out of the app.
+
+Apply the [local Gradle checks](../SKILL.md#local-gradle-checks) to every
+Gradle invocation below. The checker reads local inputs and runs without
+an AI service or emulator. Other plugins can add tasks to the same build.
 
 ## Choose the contracts
 
@@ -67,19 +75,21 @@ class, non-default values and defaults for missing fields.
 
 ## Try the checker in isolation
 
-Work in a disposable copy of `assets/r8-check`. Keep generated files out of the
-skill. The example below uses that copy as `build-logic/r8-check` and a host
-project's Gradle wrapper. Tested with Gradle 9.4.1 and AGP 9.2.1. The optional
-[sample](../assets/r8-check/sample/build.gradle.kts) needs Android SDK 36.
-Use an SDK environment variable or a local SDK path in the sample's own
-`local.properties`. Gradle needs the declared dependencies available.
-Inspect the graph first with `--dry-run` for each command.
+Use a disposable workspace with a trusted Gradle wrapper. Copy the entire
+`assets/r8-check` directory to `build-logic/r8-check` in that workspace and
+run the commands from its root. Keep generated files out of the skill and
+the app. Tested with Gradle 9.4.1 and AGP 9.2.1.
+The [sample](../assets/r8-check/sample/build.gradle.kts) needs Android SDK 36
+and cached dependencies. Use the existing SDK environment or the sample's
+own `local.properties`.
+
+Preview each command separately with `--dry-run` before executing it.
 
 ```sh
-./gradlew -p build-logic/r8-check test validatePlugins --no-build-cache
-./gradlew -p build-logic/r8-check/sample assembleRelease --no-build-cache
-./gradlew -p build-logic/r8-check/sample assembleRelease -PdropProductRule --no-build-cache
-./gradlew -p build-logic/r8-check/sample bundleRelease --no-build-cache
+./gradlew -p build-logic/r8-check test validatePlugins --offline --no-build-cache
+./gradlew -p build-logic/r8-check/sample assembleRelease --offline --no-build-cache
+./gradlew -p build-logic/r8-check/sample assembleRelease -PdropProductRule --offline --no-build-cache
+./gradlew -p build-logic/r8-check/sample bundleRelease --offline --no-build-cache
 ```
 
 The third command **should fail** in `checkReleaseR8`. The sample's
@@ -99,11 +109,15 @@ the type. The sample rules isolate a failure and belong only to the fixture.
 
 ## Install in an application
 
-For an approved integration, copy only `settings.gradle.kts`, `build.gradle.kts`
-and `src/` from the template into a new included build, or merge the relevant
-code into existing build logic. Keep the sample separate. Match the compile-only
-AGP API version and repository policy to the host. Use the project's dependency
-catalog if appropriate. Preserve existing plugins and settings.
+Limit changes to the requested checks, their tests and the build files that
+connect them to the selected variants. Preserve signing, distribution and CI
+settings. If the project has a checker, reuse it and add only missing
+coverage. Skip the plugin setup in that case.
+
+For a new included build, copy only `settings.gradle.kts`, `build.gradle.kts`
+and `src/` from the [template](../assets/r8-check/build.gradle.kts). Match the
+compile-only AGP API version and repository policy to the host. Use its
+dependency catalog if appropriate.
 
 In the root `settings.gradle.kts`, add the included build to `pluginManagement`.
 
@@ -135,14 +149,29 @@ r8Check {
 }
 ```
 
+### Verify the integration locally
+
 Inspect [task wiring](../assets/r8-check/src/main/kotlin/r8check/R8CheckPlugin.kt)
-against the actual AGP version. Verify the minifier name, declared outputs and
-the graph of every shipping task. For `demoRelease`, expect
-`minifyDemoReleaseWithR8` before `checkDemoReleaseR8` and both `assembleDemoRelease`
-and `bundleDemoRelease` to depend on the check. Unselected debug builds should
-skip it. Run `:app:checkDemoReleaseR8` directly after checking the graph for
-uploads. Keep the shipping check strict. A package file may already exist after
-a failed build. Require successful Gradle completion before distributing it.
+against the project's AGP version. Confirm the minifier task name and its
+declared outputs. Preview the check, assemble and bundle tasks separately.
+For `demoRelease`, expect `minifyDemoReleaseWithR8` before `checkDemoReleaseR8`.
+Both `assembleDemoRelease` and `bundleDemoRelease` should depend on the check.
+Unselected debug builds should skip it.
+
+The first example previews the check. Use the second only if the graph
+contains a separate Crashlytics upload, substituting its exact task path.
+
+```sh
+./gradlew :app:checkDemoReleaseR8 --offline --no-build-cache --dry-run
+./gradlew :app:checkDemoReleaseR8 --offline --no-build-cache --dry-run -x :app:uploadCrashlyticsMappingFileDemoRelease
+```
+
+Before running the check, verify that the upload is absent and both R8
+and the check remain in the graph. If any external action remains, follow
+the [local Gradle checks](../SKILL.md#local-gradle-checks) or stop. After
+the run, confirm that the DEX and mapping IDs match.
+Keep verification strict. A failed build can leave an APK or bundle on disk,
+so use the Gradle result to determine success.
 
 ## Maintain the tests
 

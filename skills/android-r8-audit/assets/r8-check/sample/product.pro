@@ -1,0 +1,1 @@
+-keep,allowobfuscation class org.example.inventory.Product
